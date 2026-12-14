@@ -11,6 +11,7 @@
   const currentEngineName = document.getElementById("currentEngineName");
   const engineDropdown = document.getElementById("engineDropdown");
   const categoriesContainer = document.getElementById("categoriesContainer");
+  const majorTabsNav = document.getElementById("majorTabsNav");
   const sideCategoryNav = document.getElementById("sideCategoryNav");
   const themeBtn = document.getElementById("themeBtn");
   const themeIcon = document.getElementById("themeIcon");
@@ -22,6 +23,7 @@
   const toastEl = document.getElementById("toast");
 
   const NEW_CAT = "__new__";
+  let activeMajorTab = "all"; // "all" 或 具体大组名称
 
   // Set Document Title
   if (CONFIG.title) {
@@ -240,18 +242,24 @@
     window.open(searchUrl, "_blank", "noopener,noreferrer");
   }
 
-  /* 过滤收藏卡片:按 名称/描述/域名/网址 匹配;过滤中隐藏「最近使用」,空分类整节隐藏 */
+  /* 过滤收藏卡片:按 名称/描述/域名/网址/小组 匹配;过滤中隐藏「最近使用」,空分类整节隐藏 */
   function applyFilter() {
     const q = searchInput.value.trim().toLowerCase();
     const sections = categoriesContainer.querySelectorAll(".category-section");
     let visibleCount = 0;
     let visibleSections = 0;
 
+    if (majorTabsNav) {
+      majorTabsNav.style.display = q ? "none" : "";
+    }
+
     sections.forEach((sec) => {
       if (!q) {
-        sec.classList.remove("hidden");
+        const match = activeMajorTab === "all" || sec.dataset.catName === activeMajorTab || sec.dataset.recent;
+        sec.classList.toggle("hidden", !match);
         sec.querySelectorAll(".site-card").forEach((c) => c.classList.remove("hidden"));
-        if (!sec.dataset.recent) visibleSections++;
+        sec.querySelectorAll(".subgroup-block").forEach((b) => b.classList.remove("hidden"));
+        if (!sec.dataset.recent && match) visibleSections++;
         return;
       }
       if (sec.dataset.recent) {
@@ -263,6 +271,10 @@
         const match = (card.dataset.search || "").includes(q);
         card.classList.toggle("hidden", !match);
         if (match) secVisible++;
+      });
+      sec.querySelectorAll(".subgroup-block").forEach((subBlock) => {
+        const hasVisible = !!subBlock.querySelector(".site-card:not(.hidden)");
+        subBlock.classList.toggle("hidden", !hasVisible);
       });
       sec.classList.toggle("hidden", secVisible === 0);
       if (secVisible > 0) {
@@ -377,6 +389,9 @@
   let recent = [];         // 最近使用 [{url, name, at}]
   let categoryOrder = [];  // 分类自定义显示顺序数组
   let categoryMap = {};    // 默认分类重命名映射
+  let subgroupMap = {};    // 二级分类映射与重命名 { [major]: { [oldSub]: newSub } }
+  let customSubgroups = {}; // 用户自建的二级分类列表 { [major]: string[] }
+  let subgroupOrder = {};  // 二级分类自定义显示顺序 { [major]: string[] }
   let lastSavedSignature = null; // 本页自身写入的签名,用于避免自身变动弹「已添加」toast
 
   function storageGet(keys) {
@@ -388,12 +403,24 @@
 
   function loadAll() {
     if (!IS_EXT) return Promise.resolve();
-    return storageGet([NAV_STORAGE_KEY, NAV_HIDDEN_KEY, NAV_RECENT_KEY, NAV_CAT_ORDER_KEY, NAV_CAT_MAP_KEY]).then((res) => {
+    return storageGet([
+      NAV_STORAGE_KEY,
+      NAV_HIDDEN_KEY,
+      NAV_RECENT_KEY,
+      NAV_CAT_ORDER_KEY,
+      NAV_CAT_MAP_KEY,
+      NAV_SUB_MAP_KEY,
+      NAV_CUSTOM_SUB_KEY,
+      NAV_SUB_ORDER_KEY,
+    ]).then((res) => {
       userSites = Array.isArray(res[NAV_STORAGE_KEY]) ? res[NAV_STORAGE_KEY] : [];
       hiddenDefaults = Array.isArray(res[NAV_HIDDEN_KEY]) ? res[NAV_HIDDEN_KEY] : [];
       recent = Array.isArray(res[NAV_RECENT_KEY]) ? res[NAV_RECENT_KEY] : [];
       categoryOrder = Array.isArray(res[NAV_CAT_ORDER_KEY]) ? res[NAV_CAT_ORDER_KEY] : [];
       categoryMap = (res[NAV_CAT_MAP_KEY] && typeof res[NAV_CAT_MAP_KEY] === "object") ? res[NAV_CAT_MAP_KEY] : {};
+      subgroupMap = (res[NAV_SUB_MAP_KEY] && typeof res[NAV_SUB_MAP_KEY] === "object") ? res[NAV_SUB_MAP_KEY] : {};
+      customSubgroups = (res[NAV_CUSTOM_SUB_KEY] && typeof res[NAV_CUSTOM_SUB_KEY] === "object") ? res[NAV_CUSTOM_SUB_KEY] : {};
+      subgroupOrder = (res[NAV_SUB_ORDER_KEY] && typeof res[NAV_SUB_ORDER_KEY] === "object") ? res[NAV_SUB_ORDER_KEY] : {};
     });
   }
 
@@ -408,6 +435,9 @@
     return storageSet({
       [NAV_CAT_ORDER_KEY]: categoryOrder,
       [NAV_CAT_MAP_KEY]: categoryMap,
+      [NAV_SUB_MAP_KEY]: subgroupMap,
+      [NAV_CUSTOM_SUB_KEY]: customSubgroups,
+      [NAV_SUB_ORDER_KEY]: subgroupOrder,
     });
   }
 
@@ -419,10 +449,20 @@
       [NAV_HIDDEN_KEY]: hiddenDefaults,
       [NAV_CAT_ORDER_KEY]: categoryOrder,
       [NAV_CAT_MAP_KEY]: categoryMap,
+      [NAV_SUB_MAP_KEY]: subgroupMap,
+      [NAV_CUSTOM_SUB_KEY]: customSubgroups,
+      [NAV_SUB_ORDER_KEY]: subgroupOrder,
     });
   }
 
   function getAllCategoryNames() {
+    if (typeof navGetAllCategoryNames === "function") {
+      return navGetAllCategoryNames({
+        categoryOrder,
+        categoryMap,
+        sites: userSites,
+      });
+    }
     const names = new Set();
     if (Array.isArray(categoryOrder)) {
       categoryOrder.forEach((n) => { if (n && n.trim()) names.add(n.trim()); });
@@ -432,7 +472,12 @@
       names.add(n);
     });
     userSites.forEach((s) => {
-      if (s.category && s.category.trim()) names.add(s.category.trim());
+      if (s.category && s.category.trim()) {
+        const parsed = typeof navParseCategory === "function"
+          ? navParseCategory(s.category)
+          : { major: s.category.trim(), sub: "" };
+        if (parsed.major) names.add(parsed.major);
+      }
     });
 
     const orderList = Array.isArray(categoryOrder) ? categoryOrder : [];
@@ -448,9 +493,242 @@
 
   function getCustomCategoryNames() {
     const defaultNames = new Set(CONFIG.categories.map((c) => (categoryMap && categoryMap[c.name]) || c.name));
-    const names = new Set(userSites.map((s) => s.category));
+    const names = new Set();
+    userSites.forEach((s) => {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category, sub: "" };
+      if (parsed.major) names.add(parsed.major);
+    });
     defaultNames.forEach((n) => names.delete(n));
     return [...names];
+  }
+
+  /* 获取指定大组下的所有二级分类列表（包括内置、自定义、当前站点中已有的，并按自定义顺序排序） */
+  function getSubgroupsForMajor(majorName) {
+    if (!majorName || majorName === NEW_CAT) return [];
+    if (typeof navGetSubgroups === "function") {
+      return navGetSubgroups(majorName, {
+        categoryMap,
+        subgroupMap,
+        customSubgroups,
+        subgroupOrder,
+        sites: userSites,
+      });
+    }
+    const subs = new Set();
+
+    // 1. CONFIG.categories 内置站点对应的二级分类
+    CONFIG.categories.forEach((c) => {
+      const currentName = (categoryMap && categoryMap[c.name]) || c.name;
+      if (currentName === majorName) {
+        c.sites.forEach((s) => {
+          let sub = s.subgroup ? s.subgroup.trim() : "";
+          if (subgroupMap && subgroupMap[majorName] && subgroupMap[majorName][sub] !== undefined) {
+            sub = subgroupMap[majorName][sub];
+          }
+          if (sub) subs.add(sub);
+        });
+      }
+    });
+
+    // 2. userSites 中的二级分类
+    userSites.forEach((s) => {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category || "", sub: "" };
+      if (parsed.major === majorName) {
+        let sub = parsed.sub || (s.subgroup ? s.subgroup.trim() : "");
+        if (subgroupMap && subgroupMap[majorName] && subgroupMap[majorName][sub] !== undefined) {
+          sub = subgroupMap[majorName][sub];
+        }
+        if (sub) subs.add(sub);
+      }
+    });
+
+    // 3. customSubgroups 自建列表
+    if (customSubgroups && Array.isArray(customSubgroups[majorName])) {
+      customSubgroups[majorName].forEach((sub) => {
+        if (sub && sub.trim()) {
+          const s = sub.trim();
+          const mapped = (subgroupMap && subgroupMap[majorName] && subgroupMap[majorName][s] !== undefined)
+            ? subgroupMap[majorName][s]
+            : s;
+          if (mapped) subs.add(mapped);
+        }
+      });
+    }
+
+    const allSubs = Array.from(subs);
+    const order = (subgroupOrder && Array.isArray(subgroupOrder[majorName])) ? subgroupOrder[majorName] : null;
+    if (!order || !order.length) {
+      return allSubs;
+    }
+    const ordered = [];
+    order.forEach((s) => {
+      if (subs.has(s) && !ordered.includes(s)) {
+        ordered.push(s);
+      }
+    });
+    allSubs.forEach((s) => {
+      if (!ordered.includes(s)) {
+        ordered.push(s);
+      }
+    });
+    return ordered;
+  }
+
+  function moveSubgroup(majorName, fromIdx, offset) {
+    if (!majorName) return;
+    const subs = getSubgroupsForMajor(majorName);
+    const toIdx = fromIdx + offset;
+    if (toIdx < 0 || toIdx >= subs.length) return;
+    const item = subs.splice(fromIdx, 1)[0];
+    subs.splice(toIdx, 0, item);
+    if (!subgroupOrder) subgroupOrder = {};
+    subgroupOrder[majorName] = subs;
+    saveCategoryState().then(() => {
+      renderCategories();
+      buildCatRows();
+    });
+  }
+
+  function reorderSubgroups(majorName, fromIdx, toIdx) {
+    if (!majorName) return;
+    const subs = getSubgroupsForMajor(majorName);
+    if (fromIdx < 0 || fromIdx >= subs.length || toIdx < 0 || toIdx >= subs.length) return;
+    const item = subs.splice(fromIdx, 1)[0];
+    subs.splice(toIdx, 0, item);
+    if (!subgroupOrder) subgroupOrder = {};
+    subgroupOrder[majorName] = subs;
+    saveCategoryState().then(() => {
+      renderCategories();
+      buildCatRows();
+    });
+  }
+
+  function addSubgroup(majorName, subName) {
+    const s = String(subName || "").trim();
+    if (!s || !majorName) return;
+    const existing = getSubgroupsForMajor(majorName);
+    if (existing.includes(s)) {
+      toast(`二级分类「${s}」已存在`);
+      return;
+    }
+    if (!customSubgroups) customSubgroups = {};
+    if (!Array.isArray(customSubgroups[majorName])) {
+      customSubgroups[majorName] = [];
+    }
+    customSubgroups[majorName].push(s);
+
+    if (!subgroupOrder) subgroupOrder = {};
+    if (!Array.isArray(subgroupOrder[majorName])) {
+      subgroupOrder[majorName] = [...existing];
+    }
+    if (!subgroupOrder[majorName].includes(s)) {
+      subgroupOrder[majorName].push(s);
+    }
+
+    saveCategoryState().then(() => {
+      renderCategories();
+      buildCatRows();
+      toast(`已添加二级分类「${s}」`);
+    });
+  }
+
+  function renameSubgroup(majorName, oldSub, newSub) {
+    const nv = String(newSub || "").trim();
+    if (!nv || nv === oldSub || !majorName) {
+      buildCatRows();
+      return;
+    }
+
+    // 1. 更新 userSites
+    userSites.forEach((s) => {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category || "", sub: "" };
+      if (parsed.major === majorName && (parsed.sub === oldSub || (!parsed.sub && s.subgroup === oldSub))) {
+        s.category = typeof navFormatCategory === "function"
+          ? navFormatCategory(majorName, nv)
+          : `${majorName}/${nv}`;
+        if (s.subgroup) s.subgroup = nv;
+      }
+    });
+
+    // 2. 更新 customSubgroups
+    if (customSubgroups && Array.isArray(customSubgroups[majorName])) {
+      const idx = customSubgroups[majorName].indexOf(oldSub);
+      if (idx !== -1) {
+        customSubgroups[majorName][idx] = nv;
+      } else if (!customSubgroups[majorName].includes(nv)) {
+        customSubgroups[majorName].push(nv);
+      }
+      customSubgroups[majorName] = Array.from(new Set(customSubgroups[majorName]));
+    }
+
+    // 3. 更新 subgroupMap
+    if (!subgroupMap) subgroupMap = {};
+    if (!subgroupMap[majorName]) subgroupMap[majorName] = {};
+    subgroupMap[majorName][oldSub] = nv;
+    for (const k of Object.keys(subgroupMap[majorName])) {
+      if (subgroupMap[majorName][k] === oldSub) {
+        subgroupMap[majorName][k] = nv;
+      }
+    }
+
+    // 4. 更新 subgroupOrder
+    if (subgroupOrder && Array.isArray(subgroupOrder[majorName])) {
+      const idx = subgroupOrder[majorName].indexOf(oldSub);
+      if (idx !== -1) {
+        subgroupOrder[majorName][idx] = nv;
+      }
+      subgroupOrder[majorName] = Array.from(new Set(subgroupOrder[majorName]));
+    }
+
+    saveAllCategoryState().then(() => {
+      renderCategories();
+      buildCatRows();
+      toast(`二级分类已重命名为「${nv}」`);
+    });
+  }
+
+  function deleteSubgroup(majorName, subName) {
+    if (!majorName || !subName) return;
+
+    // 1. 更新 userSites: 移除二级分类, 保留在大组根目录
+    let affected = 0;
+    userSites.forEach((s) => {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category || "", sub: "" };
+      if (parsed.major === majorName && (parsed.sub === subName || (!parsed.sub && s.subgroup === subName))) {
+        s.category = majorName;
+        delete s.subgroup;
+        affected++;
+      }
+    });
+
+    // 2. 更新 customSubgroups
+    if (customSubgroups && Array.isArray(customSubgroups[majorName])) {
+      customSubgroups[majorName] = customSubgroups[majorName].filter((x) => x !== subName);
+    }
+
+    // 3. 在 subgroupMap 中标记为已删除（映射为空串）
+    if (!subgroupMap) subgroupMap = {};
+    if (!subgroupMap[majorName]) subgroupMap[majorName] = {};
+    subgroupMap[majorName][subName] = "";
+
+    // 4. 从 subgroupOrder 中移除
+    if (subgroupOrder && Array.isArray(subgroupOrder[majorName])) {
+      subgroupOrder[majorName] = subgroupOrder[majorName].filter((x) => x !== subName);
+    }
+
+    saveAllCategoryState().then(() => {
+      renderCategories();
+      buildCatRows();
+      toast(`已删除二级分类「${subName}」${affected > 0 ? `，${affected} 个站点已移至大组根目录` : ""}`);
+    });
   }
 
   // ------------------------------------------------------------------------
@@ -488,6 +766,9 @@
       hiddenDefaults,
       categoryOrder,
       categoryMap,
+      subgroupMap,
+      customSubgroups,
+      subgroupOrder,
     };
   }
 
@@ -517,6 +798,9 @@
             hiddenDefaults,
             categoryOrder,
             categoryMap,
+            subgroupMap,
+            customSubgroups,
+            subgroupOrder,
           },
         });
         const allLocal = await new Promise((r) => chrome.storage.local.get(null, r));
@@ -532,12 +816,22 @@
       }
     }
 
-    await storageSet({
+    const toSave = {
       [NAV_STORAGE_KEY]: merged.sites,
       [NAV_HIDDEN_KEY]: merged.hiddenDefaults,
       [NAV_CAT_ORDER_KEY]: merged.categoryOrder,
       [NAV_CAT_MAP_KEY]: merged.categoryMap,
-    });
+    };
+    if (merged.subgroupMap && typeof merged.subgroupMap === "object") {
+      toSave[NAV_SUB_MAP_KEY] = merged.subgroupMap;
+    }
+    if (merged.customSubgroups && typeof merged.customSubgroups === "object") {
+      toSave[NAV_CUSTOM_SUB_KEY] = merged.customSubgroups;
+    }
+    if (merged.subgroupOrder && typeof merged.subgroupOrder === "object") {
+      toSave[NAV_SUB_ORDER_KEY] = merged.subgroupOrder;
+    }
+    await storageSet(toSave);
   }
 
   function updateCloudStatus(state, extra) {
@@ -803,13 +1097,33 @@
           : {};
         needRender = true;
       }
+      if (changes[NAV_SUB_MAP_KEY]) {
+        subgroupMap = (changes[NAV_SUB_MAP_KEY].newValue && typeof changes[NAV_SUB_MAP_KEY].newValue === "object")
+          ? changes[NAV_SUB_MAP_KEY].newValue
+          : {};
+        needRender = true;
+      }
+      if (changes[NAV_CUSTOM_SUB_KEY]) {
+        customSubgroups = (changes[NAV_CUSTOM_SUB_KEY].newValue && typeof changes[NAV_CUSTOM_SUB_KEY].newValue === "object")
+          ? changes[NAV_CUSTOM_SUB_KEY].newValue
+          : {};
+        needRender = true;
+      }
+      if (changes[NAV_SUB_ORDER_KEY]) {
+        subgroupOrder = (changes[NAV_SUB_ORDER_KEY].newValue && typeof changes[NAV_SUB_ORDER_KEY].newValue === "object")
+          ? changes[NAV_SUB_ORDER_KEY].newValue
+          : {};
+        needRender = true;
+      }
 
       if (needRender) renderCategories();
 
       // 本地数据被任一入口改动(popup/右键/本页) → 防抖上传云端;
       // 云同步自身回写时 cloudSyncing 为真,跳过以免循环
       if (!cloudSyncing && (changes[NAV_STORAGE_KEY] || changes[NAV_HIDDEN_KEY] ||
-          changes[NAV_CAT_ORDER_KEY] || changes[NAV_CAT_MAP_KEY])) {
+          changes[NAV_CAT_ORDER_KEY] || changes[NAV_CAT_MAP_KEY] ||
+          changes[NAV_SUB_MAP_KEY] || changes[NAV_CUSTOM_SUB_KEY] ||
+          changes[NAV_SUB_ORDER_KEY])) {
         cloudScheduleUpload();
       }
     });
@@ -831,13 +1145,16 @@
       mappedDefaults.get(targetName).push(...visibleSites);
     });
 
-    // 2. 合并用户站点
+    // 2. 合并用户站点: 支持 "大组/小组" 格式, 自动归入对应大组
     const allCatMap = new Map();
     for (const [name, sites] of mappedDefaults.entries()) {
       allCatMap.set(name, [...sites]);
     }
     userSites.forEach((site) => {
-      const catName = site.category || NAV_QUICK_CATEGORY;
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(site.category)
+        : { major: site.category || NAV_QUICK_CATEGORY, sub: "" };
+      const catName = parsed.major || NAV_QUICK_CATEGORY;
       if (!allCatMap.has(catName)) {
         allCatMap.set(catName, []);
       }
@@ -911,8 +1228,11 @@
     if (displayHost) titleParts.push(displayHost);
     card.title = titleParts.join("\n");
 
-    // 搜索过滤用的小写索引串(支持站名、描述、展示主机名、域名、完整网址)
-    card.dataset.search = [site.name, site.desc || "", displayHost, domain, site.url]
+    // 搜索过滤用的小写索引串(支持站名、描述、展示主机名、域名、完整网址、小组名、大组名)
+    const subName = (site.category && site.category.includes("/"))
+      ? site.category.split("/").slice(1).join("/")
+      : (site.subgroup || "");
+    card.dataset.search = [site.name, site.desc || "", displayHost, domain, site.url, subName, site.category || ""]
       .join(" ")
       .toLowerCase();
 
@@ -950,14 +1270,16 @@
       iconWrapper.appendChild(fallbackBadge);
     }
 
-    // Info section: 站名 + IP/域名次级展示
+    // Info section: 域名第一主显(等宽高对比度加粗) + 站名次级辅助展示 (Domain-First)
     const info = document.createElement("div");
     info.className = "site-info";
     info.innerHTML = `
-      <div class="site-name-row">
-        <span class="site-name">${escapeHtml(site.name)}</span>${site.account ? '<button type="button" class="account-badge" title="查看账号信息">👤</button>' : ""}
+      <div class="site-host-row">
+        <span class="site-host" title="${escapeHtml(displayHost)}">${escapeHtml(displayHost)}</span>${site.account ? '<button type="button" class="account-badge" title="查看账号信息">👤</button>' : ""}
       </div>
-      <div class="site-host" title="${escapeHtml(displayHost)}">${escapeHtml(displayHost)}</div>
+      <div class="site-name-row">
+        <span class="site-name" title="${escapeHtml(site.name)}">${escapeHtml(site.name)}</span>
+      </div>
     `;
     const badge = info.querySelector(".account-badge");
     if (badge) {
@@ -1022,6 +1344,64 @@
     return card;
   }
 
+  /* 按小组聚合站点 (支持 site.subgroup 或 "大组/小组" 分类格式，并应用二级分类重命名映射) */
+  function groupSitesIntoSubgroups(sites, majorName) {
+    if (!Array.isArray(sites) || !sites.length) return [];
+    const hasAnySubgroup = sites.some((s) => {
+      if (s.subgroup && s.subgroup.trim()) return true;
+      if (s.category && s.category.includes("/")) return true;
+      return false;
+    });
+
+    if (!hasAnySubgroup) {
+      return [{ name: "", sites }];
+    }
+
+    const subMap = new Map();
+    sites.forEach((s) => {
+      let subName = "";
+      if (s.category && s.category.includes("/")) {
+        subName = s.category.split("/").slice(1).join("/").trim();
+      } else if (s.subgroup && s.subgroup.trim()) {
+        subName = s.subgroup.trim();
+      }
+
+      const major = majorName || (s.category ? s.category.split("/")[0].trim() : "");
+      if (major && subgroupMap && subgroupMap[major] && subgroupMap[major][subName] !== undefined) {
+        subName = subgroupMap[major][subName];
+      }
+
+      if (!subName) subName = "常用";
+
+      if (!subMap.has(subName)) {
+        subMap.set(subName, []);
+      }
+      subMap.get(subName).push(s);
+    });
+
+    const definedOrder = majorName ? getSubgroupsForMajor(majorName) : [];
+    const result = [];
+    definedOrder.forEach((name) => {
+      if (subMap.has(name)) {
+        result.push({
+          name,
+          sites: subMap.get(name),
+        });
+      }
+    });
+
+    for (const [name, subSites] of subMap.entries()) {
+      if (!definedOrder.includes(name)) {
+        result.push({
+          name,
+          sites: subSites,
+        });
+      }
+    }
+
+    return result;
+  }
+
   function buildSection(title, sites, opts) {
     const section = document.createElement("section");
     section.className = "category-section";
@@ -1037,13 +1417,137 @@
     `;
     section.appendChild(header);
 
-    const grid = document.createElement("div");
-    grid.className = "site-grid";
-    sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
-    section.appendChild(grid);
+    if (opts && opts.recent) {
+      const grid = document.createElement("div");
+      grid.className = "site-grid";
+      sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
+      section.appendChild(grid);
+      return section;
+    }
+
+    const subgroups = groupSitesIntoSubgroups(sites, title);
+    if (subgroups.length <= 1 && (!subgroups[0] || !subgroups[0].name)) {
+      const grid = document.createElement("div");
+      grid.className = "site-grid";
+      sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
+      section.appendChild(grid);
+    } else {
+      subgroups.forEach((sub) => {
+        const subBlock = document.createElement("div");
+        subBlock.className = "subgroup-block";
+        subBlock.dataset.subName = sub.name;
+
+        const subHeader = document.createElement("div");
+        subHeader.className = "subgroup-header";
+        subHeader.innerHTML = `
+          <span class="subgroup-tag">#</span>
+          <span class="subgroup-title">${escapeHtml(sub.name)}</span>
+          <span class="subgroup-count">${sub.sites.length}</span>
+          <div class="subgroup-line"></div>
+        `;
+        subBlock.appendChild(subHeader);
+
+        const grid = document.createElement("div");
+        grid.className = "site-grid";
+        sub.sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
+        subBlock.appendChild(grid);
+
+        section.appendChild(subBlock);
+      });
+    }
 
     return section;
   }
+
+  function renderMajorTabs(mergedCats) {
+    if (!majorTabsNav) return;
+    majorTabsNav.innerHTML = "";
+    const list = mergedCats || [];
+    if (list.length <= 1) {
+      majorTabsNav.style.display = "none";
+      return;
+    }
+    majorTabsNav.style.display = "";
+
+    if (activeMajorTab !== "all" && !list.some((c) => c.name === activeMajorTab)) {
+      activeMajorTab = "all";
+    }
+
+    // "全部" 标签
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "major-tab-btn" + (activeMajorTab === "all" ? " active" : "");
+    allBtn.dataset.tab = "all";
+    allBtn.title = "查看全部大组";
+    const totalSites = list.reduce((sum, c) => sum + (c.sites ? c.sites.length : 0), 0);
+    allBtn.innerHTML = `<span>全部</span><span class="major-tab-count">${totalSites}</span>`;
+    allBtn.addEventListener("click", () => switchMajorTab("all"));
+    majorTabsNav.appendChild(allBtn);
+
+    // 各大组胶囊按钮（移除序号0123，突出大组名称与站数）
+    list.forEach((cat) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "major-tab-btn" + (activeMajorTab === cat.name ? " active" : "");
+      btn.dataset.tab = cat.name;
+      btn.title = `切换到 ${cat.name}`;
+      btn.innerHTML = `<span>${escapeHtml(cat.name)}</span><span class="major-tab-count">${cat.sites.length}</span>`;
+      btn.addEventListener("click", () => {
+        if (activeMajorTab === cat.name) {
+          switchMajorTab("all");
+        } else {
+          switchMajorTab(cat.name);
+        }
+      });
+      majorTabsNav.appendChild(btn);
+    });
+  }
+
+  function switchMajorTab(tabName) {
+    activeMajorTab = tabName || "all";
+    if (majorTabsNav) {
+      majorTabsNav.querySelectorAll(".major-tab-btn").forEach((btn) => {
+        const match = btn.dataset.tab === activeMajorTab;
+        btn.classList.toggle("active", match);
+      });
+    }
+
+    const sections = categoriesContainer.querySelectorAll(".category-section");
+    sections.forEach((sec) => {
+      if (sec.dataset.recent) return;
+      const match = activeMajorTab === "all" || sec.dataset.catName === activeMajorTab;
+      sec.classList.toggle("hidden", !match);
+    });
+
+    if (sideCategoryNav) {
+      if (activeMajorTab !== "all") {
+        sideCategoryNav.hidden = true;
+      } else {
+        sideCategoryNav.hidden = false;
+        sideCategoryNav.querySelectorAll(".side-nav-item").forEach((item) => {
+          item.classList.remove("hidden");
+        });
+        onScrollUpdateActiveSideNav();
+      }
+    }
+  }
+
+  // 键盘快捷键: 按 1~9 切换大组, 按 0 或 ` 切回全部
+  window.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (document.querySelector(".modal-overlay.open, .modal.open")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === "0" || e.key === "`" || e.key === "~") {
+      switchMajorTab("all");
+    } else if (e.key >= "1" && e.key <= "9") {
+      const idx = parseInt(e.key, 10);
+      const merged = getMergedCategories();
+      if (idx <= merged.length) {
+        switchMajorTab(merged[idx - 1].name);
+      }
+    }
+  });
 
   function renderSideNav(mergedCats) {
     if (!sideCategoryNav) return;
@@ -1134,6 +1638,7 @@
       categoriesContainer.appendChild(buildSection(cat.name, cat.sites));
     });
 
+    renderMajorTabs(merged);
     renderSideNav(merged);
     applyFilter();
   }
@@ -1191,8 +1696,12 @@
   const mName = document.getElementById("mName");
   const mUrl = document.getElementById("mUrl");
   const mCategory = document.getElementById("mCategory");
+  const mSubCategory = document.getElementById("mSubCategory");
+  const mSubCatWrap = document.getElementById("mSubCatWrap");
   const mNewCat = document.getElementById("mNewCat");
   const mNewCategory = document.getElementById("mNewCategory");
+  const mNewSubCat = document.getElementById("mNewSubCat");
+  const mNewSubCategory = document.getElementById("mNewSubCategory");
   const mDesc = document.getElementById("mDesc");
   const mAccount = document.getElementById("mAccount");
   const mError = document.getElementById("mError");
@@ -1202,6 +1711,43 @@
   let editingId = null;
   let deleteArmed = false;
   let deleteTimer = null;
+  const NEW_SUB_CAT = "__new_sub__";
+
+  function fillSubCategoryOptions(majorName, selectedSub) {
+    if (!mSubCategory) return;
+    mSubCategory.innerHTML = "";
+    const subs = getSubgroupsForMajor(majorName);
+
+    // 默认空/无小组选项
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = "(无二级分类 / 默认)";
+    mSubCategory.appendChild(noneOpt);
+
+    subs.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s;
+      opt.textContent = s;
+      mSubCategory.appendChild(opt);
+    });
+
+    const newOpt = document.createElement("option");
+    newOpt.value = NEW_SUB_CAT;
+    newOpt.textContent = "＋ 新建二级分类…";
+    mSubCategory.appendChild(newOpt);
+
+    if (selectedSub && subs.includes(selectedSub)) {
+      mSubCategory.value = selectedSub;
+      if (mNewSubCat) mNewSubCat.classList.remove("show");
+    } else if (selectedSub) {
+      mSubCategory.value = NEW_SUB_CAT;
+      if (mNewSubCategory) mNewSubCategory.value = selectedSub;
+      if (mNewSubCat) mNewSubCat.classList.add("show");
+    } else {
+      mSubCategory.value = "";
+      if (mNewSubCat) mNewSubCat.classList.remove("show");
+    }
+  }
 
   function fillCategoryOptions(selected) {
     const names = getAllCategoryNames();
@@ -1217,17 +1763,34 @@
     });
     const newOpt = document.createElement("option");
     newOpt.value = NEW_CAT;
-    newOpt.textContent = "＋ 新建分类…";
+    newOpt.textContent = "＋ 新建大组…";
     mCategory.appendChild(newOpt);
+
+    let parsedMajor = "";
+    let parsedSub = "";
+    if (selected) {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(selected)
+        : { major: selected, sub: "" };
+      parsedMajor = parsed.major || "";
+      parsedSub = parsed.sub || "";
+    }
 
     // 记住上次使用的分类
     const lastCat = localStorage.getItem("nav-last-cat");
-    const target = (selected && seen.has(selected) && selected)
-      || (lastCat && seen.has(lastCat) && lastCat)
+    const lastParsed = lastCat && typeof navParseCategory === "function"
+      ? navParseCategory(lastCat)
+      : { major: lastCat || "", sub: "" };
+
+    const target = (parsedMajor && seen.has(parsedMajor) && parsedMajor)
+      || (lastParsed.major && seen.has(lastParsed.major) && lastParsed.major)
       || (names[0])
       || NEW_CAT;
     mCategory.value = target || NEW_CAT;
-    mNewCat.classList.toggle("show", mCategory.value === NEW_CAT);
+    const isNew = mCategory.value === NEW_CAT;
+    mNewCat.classList.toggle("show", isNew);
+
+    fillSubCategoryOptions(mCategory.value, parsedSub || (parsedMajor ? "" : lastParsed.sub) || "");
   }
 
   function updatePinBtn(site) {
@@ -1252,6 +1815,7 @@
     mDesc.value = site ? site.desc || "" : "";
     mAccount.value = site ? site.account || "" : "";
     mNewCategory.value = "";
+    if (mNewSubCategory) mNewSubCategory.value = "";
     fillCategoryOptions(site ? site.category : null);
     updatePinBtn(site);
 
@@ -1278,14 +1842,32 @@
       return;
     }
 
-    let category = mCategory.value;
-    if (category === NEW_CAT) {
-      category = mNewCategory.value.trim();
-      if (!category) {
-        mError.textContent = "请填写新分类名称";
+    let major = mCategory.value;
+    if (major === NEW_CAT) {
+      major = mNewCategory.value.trim();
+      if (!major) {
+        mError.textContent = "请填写新大组名称";
         return;
       }
     }
+
+    let sub = mSubCategory ? mSubCategory.value : "";
+    if (sub === NEW_SUB_CAT) {
+      sub = mNewSubCategory ? mNewSubCategory.value.trim() : "";
+    }
+
+    // 如果填入了新的二级分类，持久化到 customSubgroups
+    if (sub && major) {
+      if (!customSubgroups) customSubgroups = {};
+      if (!Array.isArray(customSubgroups[major])) customSubgroups[major] = [];
+      if (!customSubgroups[major].includes(sub)) {
+        customSubgroups[major].push(sub);
+      }
+    }
+
+    const category = typeof navFormatCategory === "function"
+      ? navFormatCategory(major, sub)
+      : (sub ? `${major}/${sub}` : major);
 
     // 重复检测:用户站点 + 未隐藏的默认卡片
     const hiddenSet = new Set(hiddenDefaults);
@@ -1332,7 +1914,7 @@
     }
 
     localStorage.setItem("nav-last-cat", category);
-    saveUserSites().then(() => {
+    saveAllCategoryState().then(() => {
       renderCategories();
       closeSiteModal();
     });
@@ -1376,8 +1958,16 @@
     mCategory.addEventListener("change", () => {
       const isNew = mCategory.value === NEW_CAT;
       mNewCat.classList.toggle("show", isNew);
+      fillSubCategoryOptions(mCategory.value, "");
       if (isNew) mNewCategory.focus();
     });
+    if (mSubCategory) {
+      mSubCategory.addEventListener("change", () => {
+        const isNewSub = mSubCategory.value === NEW_SUB_CAT;
+        if (mNewSubCat) mNewSubCat.classList.toggle("show", isNewSub);
+        if (isNewSub && mNewSubCategory) mNewSubCategory.focus();
+      });
+    }
     editModal.querySelector(".modal-close").addEventListener("click", closeSiteModal);
     editModal.querySelector(".modal-cancel").addEventListener("click", closeSiteModal);
     editModal.addEventListener("click", (e) => {
@@ -1415,6 +2005,8 @@
     hiddenDefaults = [];
     categoryOrder = CONFIG.categories.map((c) => c.name);
     categoryMap = {};
+    subgroupMap = {};
+    customSubgroups = {};
     saveAllCategoryState().then(() => {
       renderCategories();
       closeSettingsDropdown();
@@ -1459,6 +2051,8 @@
       exportedAt: new Date().toISOString(),
       categoryOrder,
       categoryMap,
+      subgroupMap,
+      customSubgroups,
       sites: userSites,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -1492,6 +2086,12 @@
       if (data.categoryMap && typeof data.categoryMap === "object") {
         categoryMap = { ...categoryMap, ...data.categoryMap };
       }
+      if (data.subgroupMap && typeof data.subgroupMap === "object") {
+        subgroupMap = { ...subgroupMap, ...data.subgroupMap };
+      }
+      if (data.customSubgroups && typeof data.customSubgroups === "object") {
+        customSubgroups = { ...customSubgroups, ...data.customSubgroups };
+      }
 
       let added = 0;
       let updated = 0;
@@ -1509,7 +2109,7 @@
           account: typeof raw.account === "string" ? raw.account.slice(0, 500) : "",
           icon: typeof raw.icon === "string" ? raw.icon : "",
           category: (typeof raw.category === "string" && raw.category.trim())
-            ? raw.category.trim().slice(0, 20)
+            ? raw.category.trim().slice(0, 50)
             : NAV_QUICK_CATEGORY,
           pinned: !!raw.pinned,
           addedAt: Number(raw.addedAt) || Date.now(),
@@ -1526,9 +2126,11 @@
         }
       });
 
-      saveAllCategoryState().then(renderCategories);
-      closeSettingsDropdown();
-      toast(`导入完成：新增 ${added}，更新 ${updated}${skipped ? `，跳过 ${skipped}` : ""}`);
+      saveAllCategoryState().then(() => {
+        renderCategories();
+        closeSettingsDropdown();
+        toast(`导入完成：新增 ${added}，更新 ${updated}${skipped ? `，跳过 ${skipped}` : ""}`);
+      });
     } catch (e) {
       toast("导入失败：文件不是有效的 nav-guide 备份");
     }
@@ -1556,6 +2158,8 @@
   const catAddBtn = document.getElementById("catAddBtn");
   const catResetBtn = document.getElementById("catResetBtn");
   let draggedCatIndex = null;
+  let draggedSubMajor = null;
+  let draggedSubIndex = null;
 
   function buildCatRows() {
     catList.innerHTML = "";
@@ -1579,6 +2183,10 @@
       row.draggable = true;
       row.dataset.index = String(index);
       row.dataset.catName = name;
+
+      // 一级大组主行
+      const mainRow = document.createElement("div");
+      mainRow.className = "cat-row-main";
 
       // 拖拽手柄
       const handle = document.createElement("span");
@@ -1653,8 +2261,223 @@
         deleteCategory(name);
       });
 
-      // Drag & Drop 事件
+      mainRow.appendChild(handle);
+      mainRow.appendChild(reorderBtns);
+      mainRow.appendChild(input);
+      mainRow.appendChild(countEl);
+      mainRow.appendChild(delBtn);
+      row.appendChild(mainRow);
+
+      // 二级分类面板
+      const subPanel = document.createElement("div");
+      subPanel.className = "cat-subgroups-panel";
+
+      const subHeader = document.createElement("div");
+      subHeader.className = "cat-subgroups-header";
+      subHeader.innerHTML = `
+        <span class="cat-subgroups-label">二级分类</span>
+        <span class="cat-subgroups-tip">可拖拽或 ▲/▼ 排序</span>
+      `;
+      subPanel.appendChild(subHeader);
+
+      const subListEl = document.createElement("div");
+      subListEl.className = "cat-subgroups-list";
+
+      const subs = getSubgroupsForMajor(name);
+      const catSites = (merged.find((c) => c.name === name) || {}).sites || [];
+
+      subs.forEach((subName, subIndex) => {
+        const subRow = document.createElement("div");
+        subRow.className = "subgroup-edit-row";
+        subRow.draggable = true;
+        subRow.dataset.subName = subName;
+        subRow.dataset.subIndex = String(subIndex);
+
+        // 拖拽手柄
+        const subHandle = document.createElement("span");
+        subHandle.className = "subgroup-drag-handle";
+        subHandle.textContent = "⠿";
+        subHandle.title = "按住拖拽排序二级分类";
+        subHandle.setAttribute("aria-label", "拖拽排序二级分类");
+
+        // 排序微调按钮组 (▲ / ▼)
+        const subReorderBtns = document.createElement("div");
+        subReorderBtns.className = "subgroup-reorder-btns";
+
+        const subUpBtn = document.createElement("button");
+        subUpBtn.type = "button";
+        subUpBtn.className = "subgroup-order-btn subgroup-up-btn";
+        subUpBtn.textContent = "▲";
+        subUpBtn.title = "上移二级分类";
+        subUpBtn.disabled = subIndex === 0;
+        subUpBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          moveSubgroup(name, subIndex, -1);
+        });
+
+        const subDownBtn = document.createElement("button");
+        subDownBtn.type = "button";
+        subDownBtn.className = "subgroup-order-btn subgroup-down-btn";
+        subDownBtn.textContent = "▼";
+        subDownBtn.title = "下移二级分类";
+        subDownBtn.disabled = subIndex === subs.length - 1;
+        subDownBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          moveSubgroup(name, subIndex, 1);
+        });
+
+        subReorderBtns.appendChild(subUpBtn);
+        subReorderBtns.appendChild(subDownBtn);
+
+        const subTag = document.createElement("span");
+        subTag.className = "subgroup-edit-tag";
+        subTag.textContent = "#";
+
+        const subInput = document.createElement("input");
+        subInput.type = "text";
+        subInput.className = "subgroup-edit-input";
+        subInput.value = subName;
+        subInput.maxLength = 20;
+        subInput.setAttribute("aria-label", `重命名二级分类 ${subName}`);
+        subInput.addEventListener("change", () => renameSubgroup(name, subName, subInput.value));
+        subInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            subInput.blur();
+          }
+        });
+
+        // 统计此二级分类站点数
+        const subCount = catSites.filter((s) => {
+          const parsed = typeof navParseCategory === "function" ? navParseCategory(s.category) : { sub: "" };
+          let sn = parsed.sub || (s.subgroup ? s.subgroup.trim() : "");
+          if (subgroupMap && subgroupMap[name] && subgroupMap[name][sn] !== undefined) {
+            sn = subgroupMap[name][sn];
+          }
+          return sn === subName;
+        }).length;
+
+        const subCountEl = document.createElement("span");
+        subCountEl.className = "subgroup-edit-count";
+        subCountEl.textContent = `${subCount} 站`;
+
+        const subDelBtn = document.createElement("button");
+        subDelBtn.type = "button";
+        subDelBtn.className = "subgroup-edit-del";
+        subDelBtn.textContent = "×";
+        subDelBtn.title = `删除二级分类「${subName}」`;
+        subDelBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          deleteSubgroup(name, subName);
+        });
+
+        subRow.appendChild(subHandle);
+        subRow.appendChild(subReorderBtns);
+        subRow.appendChild(subTag);
+        subRow.appendChild(subInput);
+        subRow.appendChild(subCountEl);
+        subRow.appendChild(subDelBtn);
+
+        // 二级分类 Drag & Drop 事件
+        subRow.addEventListener("dragstart", (e) => {
+          if (e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") {
+            e.preventDefault();
+            return;
+          }
+          e.stopPropagation();
+          draggedSubMajor = name;
+          draggedSubIndex = subIndex;
+          subRow.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", `${name}:${subIndex}`);
+        });
+
+        subRow.addEventListener("dragend", (e) => {
+          e.stopPropagation();
+          subRow.classList.remove("dragging");
+          subListEl.querySelectorAll(".subgroup-edit-row").forEach((r) => {
+            r.classList.remove("drag-over-top", "drag-over-bottom");
+          });
+          draggedSubMajor = null;
+          draggedSubIndex = null;
+        });
+
+        subRow.addEventListener("dragover", (e) => {
+          if (draggedSubMajor !== name) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = "move";
+          const rect = subRow.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          if (e.clientY < midY) {
+            subRow.classList.add("drag-over-top");
+            subRow.classList.remove("drag-over-bottom");
+          } else {
+            subRow.classList.add("drag-over-bottom");
+            subRow.classList.remove("drag-over-top");
+          }
+        });
+
+        subRow.addEventListener("dragleave", (e) => {
+          e.stopPropagation();
+          subRow.classList.remove("drag-over-top", "drag-over-bottom");
+        });
+
+        subRow.addEventListener("drop", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          subRow.classList.remove("drag-over-top", "drag-over-bottom");
+          if (draggedSubMajor !== name || draggedSubIndex === null || draggedSubIndex === subIndex) return;
+          reorderSubgroups(name, draggedSubIndex, subIndex);
+        });
+
+        subListEl.appendChild(subRow);
+      });
+
+      subPanel.appendChild(subListEl);
+
+      // 快速添加二级分类条
+      const addBar = document.createElement("div");
+      addBar.className = "cat-subgroup-add-bar";
+
+      const addInput = document.createElement("input");
+      addInput.type = "text";
+      addInput.className = "cat-subgroup-add-input";
+      addInput.placeholder = "+ 添加二级分类...";
+      addInput.maxLength = 20;
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "cat-subgroup-add-btn";
+      addBtn.textContent = "添加";
+
+      const doAddSub = () => {
+        const val = addInput.value.trim();
+        if (val) {
+          addSubgroup(name, val);
+          addInput.value = "";
+        }
+      };
+      addBtn.addEventListener("click", doAddSub);
+      addInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          doAddSub();
+        }
+      });
+
+      addBar.appendChild(addInput);
+      addBar.appendChild(addBtn);
+      subPanel.appendChild(addBar);
+
+      row.appendChild(subPanel);
+
+      // Drag & Drop 事件 (避开输入框和二级面板，防止误触发拖拽)
       row.addEventListener("dragstart", (e) => {
+        if (e.target.closest(".cat-subgroups-panel") || e.target.tagName === "INPUT" || e.target.tagName === "BUTTON") {
+          e.preventDefault();
+          return;
+        }
         draggedCatIndex = index;
         row.classList.add("dragging");
         e.dataTransfer.effectAllowed = "move";
@@ -1694,11 +2517,6 @@
         reorderCategories(draggedCatIndex, index);
       });
 
-      row.appendChild(handle);
-      row.appendChild(reorderBtns);
-      row.appendChild(input);
-      row.appendChild(countEl);
-      row.appendChild(delBtn);
       catList.appendChild(row);
     });
   }
@@ -1740,7 +2558,14 @@
 
     // 1. 更新 userSites
     userSites.forEach((s) => {
-      if (s.category === oldName) s.category = nv;
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category, sub: "" };
+      if (parsed.major === oldName) {
+        s.category = typeof navFormatCategory === "function"
+          ? navFormatCategory(nv, parsed.sub)
+          : (parsed.sub ? `${nv}/${parsed.sub}` : nv);
+      }
     });
 
     // 2. 更新 categoryMap (用于映射默认分类)
@@ -1752,7 +2577,21 @@
       }
     });
 
-    // 3. 更新 categoryOrder
+    // 3. 迁移二级分类映射和自建二级分类及排序
+    if (subgroupMap && subgroupMap[oldName]) {
+      subgroupMap[nv] = { ...subgroupMap[oldName], ...(subgroupMap[nv] || {}) };
+      delete subgroupMap[oldName];
+    }
+    if (customSubgroups && customSubgroups[oldName]) {
+      customSubgroups[nv] = Array.from(new Set([...(customSubgroups[nv] || []), ...customSubgroups[oldName]]));
+      delete customSubgroups[oldName];
+    }
+    if (subgroupOrder && subgroupOrder[oldName]) {
+      subgroupOrder[nv] = [...(subgroupOrder[oldName] || [])];
+      delete subgroupOrder[oldName];
+    }
+
+    // 4. 更新 categoryOrder
     if (!Array.isArray(categoryOrder) || categoryOrder.length === 0) {
       categoryOrder = getAllCategoryNames();
     }
@@ -1778,8 +2617,12 @@
 
     // 1. 移动用户自定义站点
     userSites.forEach((s) => {
-      if (s.category === catName) {
+      const parsed = typeof navParseCategory === "function"
+        ? navParseCategory(s.category)
+        : { major: s.category, sub: "" };
+      if (parsed.major === catName) {
         s.category = NAV_QUICK_CATEGORY;
+        delete s.subgroup;
         movedCount++;
       }
     });
@@ -1809,7 +2652,7 @@
       }
     });
 
-    // 3. 从 categoryOrder 和 categoryMap 中移除
+    // 3. 从 categoryOrder 和 categoryMap 中移除，并清理二级分类
     if (Array.isArray(categoryOrder)) {
       categoryOrder = categoryOrder.filter((n) => n !== catName);
       if (!categoryOrder.includes(NAV_QUICK_CATEGORY)) {
@@ -1823,6 +2666,9 @@
         }
       });
     }
+    if (subgroupMap && subgroupMap[catName]) delete subgroupMap[catName];
+    if (customSubgroups && customSubgroups[catName]) delete customSubgroups[catName];
+    if (subgroupOrder && subgroupOrder[catName]) delete subgroupOrder[catName];
 
     saveAllCategoryState().then(() => {
       renderCategories();
@@ -1853,6 +2699,9 @@
   function resetDefaultCategories() {
     categoryOrder = CONFIG.categories.map((c) => c.name);
     categoryMap = {};
+    subgroupMap = {};
+    customSubgroups = {};
+    subgroupOrder = {};
     saveCategoryState().then(() => {
       renderCategories();
       buildCatRows();

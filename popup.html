@@ -31,7 +31,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      width: 340px;
+      width: 360px;
       font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text-1);
@@ -100,6 +100,23 @@
 
     .new-cat { display: none; margin-top: 6px; }
     .new-cat.show { display: flex; flex-direction: column; gap: 4px; }
+
+    .cat-dual-select {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .cat-select-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .cat-field-sublabel {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+    }
 
     .hint {
       font-size: 11px;
@@ -185,10 +202,23 @@
 
     <div class="field">
       <span>分类</span>
-      <select id="fCategory"></select>
+      <div class="cat-dual-select">
+        <div class="cat-select-item">
+          <label class="cat-field-sublabel" for="fCategory">一级分类</label>
+          <select id="fCategory"></select>
+        </div>
+        <div class="cat-select-item" id="fSubCatWrap">
+          <label class="cat-field-sublabel" for="fSubCategory">二级分类</label>
+          <select id="fSubCategory"></select>
+        </div>
+      </div>
       <div class="new-cat" id="newCat">
-        <span>新分类名称</span>
-        <input type="text" id="fNewCategory" maxlength="20" placeholder="输入新分类名">
+        <span>新一级分类名称</span>
+        <input type="text" id="fNewCategory" maxlength="30" placeholder="输入新一级分类">
+      </div>
+      <div class="new-cat" id="newSubCat">
+        <span>新二级分类名称</span>
+        <input type="text" id="fNewSubCategory" maxlength="30" placeholder="输入新二级分类">
       </div>
     </div>
 

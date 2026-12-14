@@ -174,6 +174,18 @@ section("E. 分类配置合并");
     { 常用: "日常" }                              // 基线
   );
   ok(mo["常用"] === "日常2" && mo["开发"] === "coding", "对象合并:各端改动键互不覆盖");
+
+  // 二级分类排序对象合并
+  const moSub = navCloudMerge.mergeObject(
+    { 开发: ["环境与镜像", "文档与社区"] },
+    { 常用: ["日常与资讯", "代码协作"] },
+    {}
+  );
+  ok(
+    JSON.stringify(moSub["开发"]) === JSON.stringify(["环境与镜像", "文档与社区"]) &&
+    JSON.stringify(moSub["常用"]) === JSON.stringify(["日常与资讯", "代码协作"]),
+    "对象合并:二级分类排序在各端修改互不覆盖"
+  );
   void base;
 }
 

@@ -3,7 +3,7 @@
   "version": "1.4.1",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node tests/test.mjs && node tests/layout.mjs && node tests/cloud.test.mjs"
+    "test": "node tests/test.mjs && node tests/layout.mjs && node tests/cloud.test.mjs && node tests/subgroups.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "^1.62.1"
