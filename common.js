@@ -6,7 +6,6 @@
 
 const NAV_STORAGE_KEY = "navSites";          // chrome.storage.local 键:用户站点数组
 const NAV_HIDDEN_KEY = "navHiddenDefaults";  // chrome.storage.local 键:已隐藏的默认站点(normalized url 数组)
-const NAV_RECENT_KEY = "navRecent";          // chrome.storage.local 键:最近使用记录 [{url,name,at}]
 const NAV_CAT_ORDER_KEY = "navCategoryOrder"; // chrome.storage 键:分类名称及顺序数组
 const NAV_CAT_MAP_KEY = "navCategoryMap";     // chrome.storage 键:默认分类重命名映射 { "原分类名": "新分类名" }
 const NAV_SUB_MAP_KEY = "navSubgroupMap";     // chrome.storage 键:二级分组映射 { "大组/原小组": "新小组" }
@@ -281,12 +280,6 @@ const navStorage = {
     const needMigrateToSync = {};
 
     for (const k of keyList) {
-      // navRecent 属于高频本地历史记录,主要走 local 存储
-      if (k === NAV_RECENT_KEY) {
-        result[k] = localRes[k] !== undefined ? localRes[k] : syncRes[k];
-        continue;
-      }
-
       // 核心站点数据安全策略：防空 sync 覆灭非空 local
       if (k === NAV_STORAGE_KEY) {
         const localArr = Array.isArray(localRes[k]) ? localRes[k] : [];
@@ -370,10 +363,7 @@ const navStorage = {
         });
       }
       localItems[k] = val;
-      // navRecent 存 local,其余核心配置与站点存 sync
-      if (k !== NAV_RECENT_KEY) {
-        syncItems[k] = val;
-      }
+      syncItems[k] = val;
     }
 
     const promises = [];

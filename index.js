@@ -242,7 +242,7 @@
     window.open(searchUrl, "_blank", "noopener,noreferrer");
   }
 
-  /* 过滤收藏卡片:按 名称/描述/域名/网址/小组 匹配;过滤中隐藏「最近使用」,空分类整节隐藏 */
+  /* 过滤收藏卡片:按 名称/描述/域名/网址/小组 匹配;空分类整节隐藏 */
   function applyFilter() {
     const q = searchInput.value.trim().toLowerCase();
     const sections = categoriesContainer.querySelectorAll(".category-section");
@@ -255,15 +255,11 @@
 
     sections.forEach((sec) => {
       if (!q) {
-        const match = activeMajorTab === "all" || sec.dataset.catName === activeMajorTab || sec.dataset.recent;
+        const match = activeMajorTab === "all" || sec.dataset.catName === activeMajorTab;
         sec.classList.toggle("hidden", !match);
         sec.querySelectorAll(".site-card").forEach((c) => c.classList.remove("hidden"));
         sec.querySelectorAll(".subgroup-block").forEach((b) => b.classList.remove("hidden"));
-        if (!sec.dataset.recent && match) visibleSections++;
-        return;
-      }
-      if (sec.dataset.recent) {
-        sec.classList.add("hidden"); // 过滤时最近使用不参与,避免干扰查找
+        if (match) visibleSections++;
         return;
       }
       let secVisible = 0;
@@ -386,7 +382,6 @@
   const IS_EXT = typeof chrome !== "undefined" && !!(chrome.storage && (chrome.storage.local || chrome.storage.sync));
   let userSites = [];
   let hiddenDefaults = []; // 已隐藏的默认站点(normalized url)
-  let recent = [];         // 最近使用 [{url, name, at}]
   let categoryOrder = [];  // 分类自定义显示顺序数组
   let categoryMap = {};    // 默认分类重命名映射
   let subgroupMap = {};    // 二级分类映射与重命名 { [major]: { [oldSub]: newSub } }
@@ -406,7 +401,6 @@
     return storageGet([
       NAV_STORAGE_KEY,
       NAV_HIDDEN_KEY,
-      NAV_RECENT_KEY,
       NAV_CAT_ORDER_KEY,
       NAV_CAT_MAP_KEY,
       NAV_SUB_MAP_KEY,
@@ -415,7 +409,6 @@
     ]).then((res) => {
       userSites = Array.isArray(res[NAV_STORAGE_KEY]) ? res[NAV_STORAGE_KEY] : [];
       hiddenDefaults = Array.isArray(res[NAV_HIDDEN_KEY]) ? res[NAV_HIDDEN_KEY] : [];
-      recent = Array.isArray(res[NAV_RECENT_KEY]) ? res[NAV_RECENT_KEY] : [];
       categoryOrder = Array.isArray(res[NAV_CAT_ORDER_KEY]) ? res[NAV_CAT_ORDER_KEY] : [];
       categoryMap = (res[NAV_CAT_MAP_KEY] && typeof res[NAV_CAT_MAP_KEY] === "object") ? res[NAV_CAT_MAP_KEY] : {};
       subgroupMap = (res[NAV_SUB_MAP_KEY] && typeof res[NAV_SUB_MAP_KEY] === "object") ? res[NAV_SUB_MAP_KEY] : {};
@@ -1079,12 +1072,6 @@
           : [];
         needRender = true;
       }
-      if (changes[NAV_RECENT_KEY]) {
-        recent = Array.isArray(changes[NAV_RECENT_KEY].newValue)
-          ? changes[NAV_RECENT_KEY].newValue
-          : [];
-        needRender = true;
-      }
       if (changes[NAV_CAT_ORDER_KEY]) {
         categoryOrder = Array.isArray(changes[NAV_CAT_ORDER_KEY].newValue)
           ? changes[NAV_CAT_ORDER_KEY].newValue
@@ -1192,22 +1179,10 @@
     return result;
   }
 
-  /* 点击卡片时记录最近使用(仅扩展环境;含默认站点) */
-  function recordRecent(site) {
-    if (!IS_EXT) return;
-    const norm = navNormalizeUrl(site.url);
-    recent = [
-      { url: site.url, name: site.name, at: Date.now() },
-      ...recent.filter((r) => navNormalizeUrl(r.url) !== norm),
-    ].slice(0, 12);
-    storageSet({ [NAV_RECENT_KEY]: recent }); // onChanged 触发重渲染
-  }
-
   // ------------------------------------------------------------------------
   // 6. Render Categorized Website Cards
   // ------------------------------------------------------------------------
-  function buildCard(site, opts) {
-    const allowCorner = !opts || !opts.recent;
+  function buildCard(site) {
     const card = document.createElement("a");
     card.className = "site-card";
     card.href = site.url;
@@ -1305,41 +1280,34 @@
     card.appendChild(descTooltip);
 
     // 角标按钮:用户站点 → 编辑(⋯);默认站点 → 隐藏(✕,仅扩展环境)
-    if (allowCorner) {
-      if (site.id) {
-        const editBtn = document.createElement("button");
-        editBtn.className = "site-edit-btn";
-        editBtn.textContent = "⋯";
-        editBtn.title = "编辑 / 删除";
-        editBtn.setAttribute("aria-label", `编辑 ${site.name}`);
-        editBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openSiteModal("edit", site.id);
-        });
-        card.appendChild(editBtn);
-      } else if (IS_EXT) {
-        const hideBtn = document.createElement("button");
-        hideBtn.className = "site-hide-btn";
-        hideBtn.textContent = "✕";
-        hideBtn.title = "隐藏此卡片";
-        hideBtn.setAttribute("aria-label", `隐藏 ${site.name}`);
-        hideBtn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          hideDefaultSite(site);
-        });
-        card.appendChild(hideBtn);
-      }
+    if (site.id) {
+      const editBtn = document.createElement("button");
+      editBtn.className = "site-edit-btn";
+      editBtn.textContent = "⋯";
+      editBtn.title = "编辑 / 删除";
+      editBtn.setAttribute("aria-label", `编辑 ${site.name}`);
+      editBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openSiteModal("edit", site.id);
+      });
+      card.appendChild(editBtn);
+    } else if (IS_EXT) {
+      const hideBtn = document.createElement("button");
+      hideBtn.className = "site-hide-btn";
+      hideBtn.textContent = "✕";
+      hideBtn.title = "隐藏此卡片";
+      hideBtn.setAttribute("aria-label", `隐藏 ${site.name}`);
+      hideBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        hideDefaultSite(site);
+      });
+      card.appendChild(hideBtn);
     }
 
     card.appendChild(iconWrapper);
     card.appendChild(info);
-
-    // 记录最近使用(角标按钮已 stopPropagation,不会误记)
-    if (allowCorner) {
-      card.addEventListener("click", () => recordRecent(site));
-    }
 
     return card;
   }
@@ -1402,12 +1370,11 @@
     return result;
   }
 
-  function buildSection(title, sites, opts) {
+  function buildSection(title, sites) {
     const section = document.createElement("section");
     section.className = "category-section";
     section.dataset.catName = title;
     section.id = "cat-sec-" + encodeURIComponent(title);
-    if (opts && opts.recent) section.dataset.recent = "1";
 
     const header = document.createElement("div");
     header.className = "category-header";
@@ -1417,19 +1384,11 @@
     `;
     section.appendChild(header);
 
-    if (opts && opts.recent) {
-      const grid = document.createElement("div");
-      grid.className = "site-grid";
-      sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
-      section.appendChild(grid);
-      return section;
-    }
-
     const subgroups = groupSitesIntoSubgroups(sites, title);
     if (subgroups.length <= 1 && (!subgroups[0] || !subgroups[0].name)) {
       const grid = document.createElement("div");
       grid.className = "site-grid";
-      sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
+      sites.forEach((site) => grid.appendChild(buildCard(site)));
       section.appendChild(grid);
     } else {
       subgroups.forEach((sub) => {
@@ -1449,7 +1408,7 @@
 
         const grid = document.createElement("div");
         grid.className = "site-grid";
-        sub.sites.forEach((site) => grid.appendChild(buildCard(site, opts)));
+        sub.sites.forEach((site) => grid.appendChild(buildCard(site)));
         subBlock.appendChild(grid);
 
         section.appendChild(subBlock);
@@ -1514,7 +1473,6 @@
 
     const sections = categoriesContainer.querySelectorAll(".category-section");
     sections.forEach((sec) => {
-      if (sec.dataset.recent) return;
       const match = activeMajorTab === "all" || sec.dataset.catName === activeMajorTab;
       sec.classList.toggle("hidden", !match);
     });
@@ -1623,15 +1581,6 @@
 
   function renderCategories() {
     categoriesContainer.innerHTML = "";
-
-    // 最近使用区块(过滤中不显示;已隐藏的默认站点不出现在此)
-    if (IS_EXT && recent.length && !searchInput.value.trim()) {
-      const hiddenSet = new Set(hiddenDefaults);
-      const visibleRecent = recent.filter((r) => !hiddenSet.has(navNormalizeUrl(r.url)));
-      if (visibleRecent.length) {
-        categoriesContainer.appendChild(buildSection("最近使用", visibleRecent, { recent: true }));
-      }
-    }
 
     const merged = getMergedCategories();
     merged.forEach((cat) => {

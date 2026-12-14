@@ -220,4 +220,3 @@ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica N
 
 ## 搜索与过滤态
 - 输入即过滤：卡片按索引串匹配隐藏，空分类整节隐藏；无结果显示虚线边框玻璃提示条
-- 「最近使用」区块置顶展示（仅扩展环境、非过滤态），卡片样式复用、无角标按钮

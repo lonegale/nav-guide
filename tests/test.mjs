@@ -246,20 +246,6 @@ async function extensionMode() {
   await page.mouse.click(20, 20);
   ok((await page.locator(".account-popover").count()) === 0, "点击别处关闭账号弹层");
 
-  /* ---- 最近使用(卡片 target=_self 点击触发) ---- */
-  await page.evaluate(() => {
-    // 拦截直接导航以便单测保持在当前页并断言 recordRecent 触发
-    window.addEventListener("click", (e) => {
-      const a = e.target.closest("a.site-card");
-      if (a) e.preventDefault();
-    }, { capture: true });
-  });
-  await card.click();
-  await page.waitForTimeout(400);
-  const recentSec = page.locator('.category-section[data-recent]');
-  ok(await recentSec.count() === 1 && (await recentSec.locator(".site-card").count()) === 1,
-     "点击卡片后出现「最近使用」区块");
-
   /* ---- 全量分类管理: 排序(▲/▼)、新建、重命名、删除 ---- */
   await page.click("#settingsBtn");
   await page.click("#manageCatsBtn");
@@ -284,7 +270,7 @@ async function extensionMode() {
   ok(await newFirstInput.inputValue() === "开发", "下移后「开发」成为第一项");
 
   // 验证主页面分类区块顺序也已同步调整
-  const firstSecTitle = await page.locator(".category-section:not([data-recent]) .category-title").first().textContent();
+  const firstSecTitle = await page.locator(".category-section .category-title").first().textContent();
   ok(firstSecTitle === "开发", "主页面首个分类区块同步变更为「开发」");
 
   // 测试重命名默认分类 (开发 -> 编程开发)
@@ -307,7 +293,7 @@ async function extensionMode() {
   // 测试恢复默认分类
   await page.click("#catResetBtn");
   await page.waitForTimeout(300);
-  const resetFirst = await page.locator(".category-section:not([data-recent]) .category-title").first().textContent();
+  const resetFirst = await page.locator(".category-section .category-title").first().textContent();
   ok(resetFirst === "常用", "恢复默认分类后首项恢复为「常用」");
   await page.keyboard.press("Escape");
 

@@ -209,7 +209,6 @@ const CONFIG = {
 ## 3. 组织与回访（P2）
 
 - **置顶**：编辑模态框内切换，置顶站点稳定排序到分类顶部
-- **最近使用**：任意卡片点击记录（上限 12 条），首页顶部展示「最近使用」区块；过滤中隐藏；已隐藏的默认站不再出现
 - **账号信息防肩窥**：hover title 移除账号；点击 `👤` 弹层查看，点外部关闭
 
 ## 4. 反馈与触屏（P0/P1）
@@ -221,11 +220,11 @@ const CONFIG = {
 
 ## 5. 数据模型变更
 
-`navSites` 记录新增 `pinned?: boolean`；新增存储键 `navHiddenDefaults`(隐藏的默认站 normalized url 数组)、`navRecent`(最近使用)。popup 记住上次使用的分类（localStorage `nav-last-cat`）。
+`navSites` 记录新增 `pinned?: boolean`；新增存储键 `navHiddenDefaults`(隐藏的默认站 normalized url 数组)。popup 记住上次使用的分类（localStorage `nav-last-cat`）。
 
 ## 6. 验收（自动化 66 项断言全通过，脚本见 `tests/`）
 
-- 功能 59 项：过滤/直达/TLD 白名单、键盘（Tab/Shift+Tab/`/`/Esc/↓）、添加/编辑/删除/置顶/新建分类、重复校验、隐藏+撤销+恢复、分类重命名合并删除、导出/导入合并、最近使用、账号弹层、外部添加 toast、file:// 回归
+- 功能 58 项：过滤/直达/TLD 白名单、键盘（Tab/Shift+Tab/`/`/Esc/↓）、添加/编辑/删除/置顶/新建分类、重复校验、隐藏+撤销+恢复、分类重命名合并删除、导出/导入合并、账号弹层、外部添加 toast、file:// 回归
 - 布局 7 项：无横向溢出、工具栏对齐、模态框居中、移动端视口、触屏按钮常显规则存在
 - 触屏常显规则的运行时验证受无头桌面环境限制（恒报 hover:hover），已通过规则注入验证 CSS 生效
 
