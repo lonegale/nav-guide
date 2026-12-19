@@ -37,7 +37,7 @@ const navCloudMerge = {
       account: typeof raw.account === "string" ? raw.account.slice(0, 500) : "",
       icon: iconStr,
       category: (typeof raw.category === "string" && raw.category.trim())
-        ? raw.category.trim().slice(0, 20)
+        ? raw.category.trim().slice(0, 50)
         : NAV_QUICK_CATEGORY,
       pinned: !!raw.pinned,
       addedAt: Number(raw.addedAt) || Date.now(),
@@ -358,6 +358,9 @@ const navCloud = {
       hiddenDefaults: Array.isArray(effectivePayload.hiddenDefaults) ? effectivePayload.hiddenDefaults : [],
       categoryOrder: Array.isArray(effectivePayload.categoryOrder) ? effectivePayload.categoryOrder : [],
       categoryMap: (effectivePayload.categoryMap && typeof effectivePayload.categoryMap === "object") ? effectivePayload.categoryMap : {},
+      subgroupMap: (effectivePayload.subgroupMap && typeof effectivePayload.subgroupMap === "object") ? effectivePayload.subgroupMap : {},
+      customSubgroups: (effectivePayload.customSubgroups && typeof effectivePayload.customSubgroups === "object") ? effectivePayload.customSubgroups : {},
+      subgroupOrder: (effectivePayload.subgroupOrder && typeof effectivePayload.subgroupOrder === "object") ? effectivePayload.subgroupOrder : {},
     } : {
       app: "nav-guide",
       version: 3,
@@ -366,6 +369,9 @@ const navCloud = {
       hiddenDefaults: [],
       categoryOrder: [],
       categoryMap: {},
+      subgroupMap: {},
+      customSubgroups: {},
+      subgroupOrder: {},
     };
 
     const createResp = await this._api(
@@ -512,6 +518,21 @@ const navCloud = {
         remoteContent ? remoteContent.categoryMap : {},
         baseContent ? baseContent.categoryMap : null
       ),
+      subgroupMap: navCloudMerge.mergeObject(
+        localData.subgroupMap,
+        remoteContent ? remoteContent.subgroupMap : {},
+        baseContent ? baseContent.subgroupMap : null
+      ),
+      customSubgroups: navCloudMerge.mergeObject(
+        localData.customSubgroups,
+        remoteContent ? remoteContent.customSubgroups : {},
+        baseContent ? baseContent.customSubgroups : null
+      ),
+      subgroupOrder: navCloudMerge.mergeObject(
+        localData.subgroupOrder,
+        remoteContent ? remoteContent.subgroupOrder : {},
+        baseContent ? baseContent.subgroupOrder : null
+      ),
     };
 
     // 本地有变化 → 回写本地存储; 远端有变化或云端原本为空 → 上传
@@ -519,14 +540,20 @@ const navCloud = {
       mSites.localChanged ||
       JSON.stringify(merged.hiddenDefaults) !== JSON.stringify(localData.hiddenDefaults || []) ||
       JSON.stringify(merged.categoryOrder) !== JSON.stringify(localData.categoryOrder || []) ||
-      JSON.stringify(merged.categoryMap) !== JSON.stringify(localData.categoryMap || {});
+      JSON.stringify(merged.categoryMap) !== JSON.stringify(localData.categoryMap || {}) ||
+      JSON.stringify(merged.subgroupMap) !== JSON.stringify(localData.subgroupMap || {}) ||
+      JSON.stringify(merged.customSubgroups) !== JSON.stringify(localData.customSubgroups || {}) ||
+      JSON.stringify(merged.subgroupOrder) !== JSON.stringify(localData.subgroupOrder || {});
 
     const needUpload =
       mSites.remoteChanged ||
       !remote ||
       JSON.stringify(merged.hiddenDefaults) !== JSON.stringify((remoteContent && remoteContent.hiddenDefaults) || []) ||
       JSON.stringify(merged.categoryOrder) !== JSON.stringify((remoteContent && remoteContent.categoryOrder) || []) ||
-      JSON.stringify(merged.categoryMap) !== JSON.stringify((remoteContent && remoteContent.categoryMap) || {});
+      JSON.stringify(merged.categoryMap) !== JSON.stringify((remoteContent && remoteContent.categoryMap) || {}) ||
+      JSON.stringify(merged.subgroupMap) !== JSON.stringify((remoteContent && remoteContent.subgroupMap) || {}) ||
+      JSON.stringify(merged.customSubgroups) !== JSON.stringify((remoteContent && remoteContent.customSubgroups) || {}) ||
+      JSON.stringify(merged.subgroupOrder) !== JSON.stringify((remoteContent && remoteContent.subgroupOrder) || {});
 
     let uploaded = false;
     if (needUpload) {
@@ -539,6 +566,9 @@ const navCloud = {
       hiddenDefaults: merged.hiddenDefaults,
       categoryOrder: merged.categoryOrder,
       categoryMap: merged.categoryMap,
+      subgroupMap: merged.subgroupMap,
+      customSubgroups: merged.customSubgroups,
+      subgroupOrder: merged.subgroupOrder,
       savedAt: merged.savedAt,
       gistId: remote ? remote.gistId : null,
     });
